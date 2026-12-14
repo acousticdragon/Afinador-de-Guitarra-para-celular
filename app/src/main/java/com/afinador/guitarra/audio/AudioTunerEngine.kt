@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 
 data class TunerUiState(
     val isListening: Boolean = false,
+    val selectedInstrument: Instrument = Instrument.GUITAR,
     val noteName: String = "—",
     val octave: Int? = null,
     val cents: Float = 0f,
@@ -29,22 +30,40 @@ class AudioTunerEngine(
 ) {
     companion object {
         private const val SAMPLE_RATE = 48000
-        private const val WINDOW_SIZE = 2048
+        private const val MAX_WINDOW_SIZE = 4096
         private const val HOP_SIZE = 512
     }
 
     private val _uiState = MutableStateFlow(TunerUiState())
     val uiState: StateFlow<TunerUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var currentInstrument: Instrument = Instrument.GUITAR
+
     private val detector = YinPitchDetector(
         sampleRate = SAMPLE_RATE,
-        bufferSize = WINDOW_SIZE
+        maxBufferSize = MAX_WINDOW_SIZE
     )
 
     private var captureJob: Job? = null
     private val recentFreqs = ArrayDeque<Float>(3)
     private var smoothedFreq: Float? = null
     private var silentFrames = 0
+
+    fun selectInstrument(instrument: Instrument) {
+        currentInstrument = instrument
+        recentFreqs.clear()
+        smoothedFreq = null
+        _uiState.value = _uiState.value.copy(
+            selectedInstrument = instrument,
+            noteName = "—",
+            octave = null,
+            cents = 0f,
+            frequencyHz = null,
+            direction = TuningDirection.IDLE,
+            matchedStringNumber = null
+        )
+    }
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -56,7 +75,7 @@ class AudioTunerEngine(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_FLOAT
             )
-            val bufferBytes = maxOf(minBufferBytes, WINDOW_SIZE * 4 * 2)
+            val bufferBytes = maxOf(minBufferBytes, MAX_WINDOW_SIZE * 4 * 2)
 
             val recorder = AudioRecord(
                 MediaRecorder.AudioSource.UNPROCESSED,
@@ -79,11 +98,11 @@ class AudioTunerEngine(
             }
 
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                _uiState.value = TunerUiState(isListening = false)
+                _uiState.value = _uiState.value.copy(isListening = false)
                 return@launch
             }
 
-            val ringWindow = FloatArray(WINDOW_SIZE)
+            val ringWindow = FloatArray(MAX_WINDOW_SIZE)
             val hopBuffer = FloatArray(HOP_SIZE)
 
             try {
@@ -94,18 +113,25 @@ class AudioTunerEngine(
                     val read = recorder.read(hopBuffer, 0, HOP_SIZE, AudioRecord.READ_BLOCKING)
                     if (read <= 0) continue
 
-                    // Desplazar ventana deslizante para actualización fluida (~93 Hz)
-                    System.arraycopy(ringWindow, read, ringWindow, 0, WINDOW_SIZE - read)
-                    System.arraycopy(hopBuffer, 0, ringWindow, WINDOW_SIZE - read, read)
+                    System.arraycopy(ringWindow, read, ringWindow, 0, MAX_WINDOW_SIZE - read)
+                    System.arraycopy(hopBuffer, 0, ringWindow, MAX_WINDOW_SIZE - read, read)
 
-                    val result = detector.detect(ringWindow)
+                    val instrument = currentInstrument
+                    val result = detector.detect(
+                        audioBuffer = ringWindow,
+                        windowSize = instrument.windowSize,
+                        minFrequencyHz = instrument.minFreqHz,
+                        maxFrequencyHz = instrument.maxFreqHz
+                    )
+
                     if (result != null && result.confidence >= 0.72f) {
                         silentFrames = 0
                         val stableFreq = stabilizeFrequency(result.frequencyHz)
-                        val mapped = NoteMapper.mapFrequency(stableFreq)
+                        val mapped = NoteMapper.mapFrequency(stableFreq, instrument)
 
                         _uiState.value = TunerUiState(
                             isListening = true,
+                            selectedInstrument = instrument,
                             noteName = mapped.spanishName,
                             octave = mapped.octave,
                             cents = mapped.cents,
@@ -116,17 +142,20 @@ class AudioTunerEngine(
                         )
                     } else {
                         silentFrames++
-                        if (silentFrames > 28) { // ~300 ms sin señal clara
+                        if (silentFrames > 28) {
                             recentFreqs.clear()
                             smoothedFreq = null
-                            _uiState.value = TunerUiState(isListening = true)
+                            _uiState.value = TunerUiState(
+                                isListening = true,
+                                selectedInstrument = instrument
+                            )
                         }
                     }
                 }
             } finally {
                 runCatching { recorder.stop() }
                 recorder.release()
-                _uiState.value = TunerUiState(isListening = false)
+                _uiState.value = _uiState.value.copy(isListening = false)
             }
         }
     }
@@ -140,11 +169,9 @@ class AudioTunerEngine(
         if (recentFreqs.size >= 3) recentFreqs.removeFirst()
         recentFreqs.addLast(rawFreq)
 
-        // Filtro de mediana de 3 muestras para descartar saltos aislados
         val sorted = recentFreqs.sorted()
         val median = sorted[sorted.size / 2]
 
-        // Si hubo un cambio grande de nota (> 4%), reinicia el suavizado EMA
         val prev = smoothedFreq
         val next = if (prev == null || kotlin.math.abs(median - prev) / prev > 0.04f) {
             median

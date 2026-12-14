@@ -4,34 +4,39 @@ import kotlin.math.sqrt
 
 /**
  * Detector de frecuencia fundamental basado en el algoritmo YIN
- * con puerta de ruido RMS e interpolación parabólica para precisión sub-cent.
+ * con ventana adaptable (hasta 4096 muestras para graves profundos como Si0 en bajos de 5/6 cuerdas)
+ * e interpolación parabólica para precisión sub-cent.
  */
 class YinPitchDetector(
     private val sampleRate: Int = 48000,
-    private val bufferSize: Int = 2048,
+    private val maxBufferSize: Int = 4096,
     private val threshold: Float = 0.14f,
-    private val minFrequencyHz: Float = 60f,
-    private val maxFrequencyHz: Float = 1100f,
-    private val rmsNoiseGate: Float = 0.008f
+    private val rmsNoiseGate: Float = 0.007f
 ) {
-    private val halfBuffer = bufferSize / 2
-    private val yinBuffer = FloatArray(halfBuffer)
+    private val yinBuffer = FloatArray(maxBufferSize / 2)
 
     data class PitchResult(
         val frequencyHz: Float,
         val confidence: Float
     )
 
-    fun detect(audioBuffer: FloatArray): PitchResult? {
-        if (audioBuffer.size < bufferSize) return null
+    fun detect(
+        audioBuffer: FloatArray,
+        windowSize: Int,
+        minFrequencyHz: Float,
+        maxFrequencyHz: Float
+    ): PitchResult? {
+        val effectiveWindow = windowSize.coerceAtMost(audioBuffer.size).coerceAtMost(maxBufferSize)
+        val halfBuffer = effectiveWindow / 2
+        val startOffset = audioBuffer.size - effectiveWindow
 
-        // 1. Puerta de ruido RMS: ignora silencio o ruido ambiente suave
+        // 1. Puerta de ruido RMS
         var sumSquares = 0.0
-        for (i in 0 until bufferSize) {
-            val s = audioBuffer[i]
+        for (i in 0 until effectiveWindow) {
+            val s = audioBuffer[startOffset + i]
             sumSquares += s * s
         }
-        val rms = sqrt(sumSquares / bufferSize).toFloat()
+        val rms = sqrt(sumSquares / effectiveWindow).toFloat()
         if (rms < rmsNoiseGate) return null
 
         val minTau = (sampleRate / maxFrequencyHz).toInt().coerceAtLeast(2)
@@ -43,7 +48,7 @@ class YinPitchDetector(
         for (tau in 1..maxTau) {
             var sum = 0f
             for (i in 0 until halfBuffer) {
-                val delta = audioBuffer[i] - audioBuffer[i + tau]
+                val delta = audioBuffer[startOffset + i] - audioBuffer[startOffset + i + tau]
                 sum += delta * delta
             }
             yinBuffer[tau] = sum
@@ -56,7 +61,7 @@ class YinPitchDetector(
             yinBuffer[tau] = if (runningSum == 0f) 1f else yinBuffer[tau] * tau / runningSum
         }
 
-        // 4. Búsqueda del primer mínimo local por debajo del umbral
+        // 4. Primer mínimo local debajo del umbral
         var tauEstimate = -1
         var tau = minTau
         while (tau <= maxTau) {
@@ -72,7 +77,7 @@ class YinPitchDetector(
 
         if (tauEstimate == -1) return null
 
-        // 5. Interpolación parabólica para obtener precisión decimal en tau
+        // 5. Interpolación parabólica
         val betterTau = parabolicInterpolation(tauEstimate, maxTau)
         val frequency = sampleRate / betterTau
         val confidence = (1f - yinBuffer[tauEstimate]).coerceIn(0f, 1f)

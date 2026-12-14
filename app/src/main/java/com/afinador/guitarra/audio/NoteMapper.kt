@@ -12,13 +12,6 @@ enum class TuningDirection {
     LOOSEN     // Aguda -> Desajustar cuerda
 }
 
-data class GuitarStringInfo(
-    val number: Int,       // 6 a 1
-    val spanishName: String,
-    val octave: Int,
-    val frequencyHz: Float
-)
-
 data class MappedNote(
     val spanishName: String,
     val octave: Int,
@@ -26,7 +19,7 @@ data class MappedNote(
     val detectedFrequencyHz: Float,
     val cents: Float,
     val direction: TuningDirection,
-    val matchedString: GuitarStringInfo?
+    val matchedString: InstrumentString?
 )
 
 object NoteMapper {
@@ -35,17 +28,9 @@ object NoteMapper {
         "Fa#", "Sol", "Sol#", "La", "La#", "Si"
     )
 
-    val STANDARD_GUITAR_STRINGS = listOf(
-        GuitarStringInfo(6, "Mi", 2, 82.41f),
-        GuitarStringInfo(5, "La", 2, 110.00f),
-        GuitarStringInfo(4, "Re", 3, 146.83f),
-        GuitarStringInfo(3, "Sol", 3, 196.00f),
-        GuitarStringInfo(2, "Si", 3, 246.94f),
-        GuitarStringInfo(1, "Mi", 4, 329.63f)
-    )
-
     fun mapFrequency(
         frequencyHz: Float,
+        instrument: Instrument,
         referenceA4: Float = 440f,
         inTuneToleranceCents: Float = 3.0f
     ): MappedNote {
@@ -65,7 +50,7 @@ object NoteMapper {
             else -> TuningDirection.LOOSEN
         }
 
-        val matchedString = STANDARD_GUITAR_STRINGS.minByOrNull {
+        val matchedString = instrument.strings.minByOrNull {
             abs(1200.0 * log2(frequencyHz.toDouble() / it.frequencyHz.toDouble()))
         }?.takeIf {
             abs(1200.0 * log2(frequencyHz.toDouble() / it.frequencyHz.toDouble())) <= 150.0

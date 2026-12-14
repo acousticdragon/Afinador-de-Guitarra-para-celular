@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +24,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.afinador.guitarra.audio.NoteMapper
+import com.afinador.guitarra.audio.Instrument
+import com.afinador.guitarra.audio.MetronomeUiState
+import com.afinador.guitarra.audio.TimeSignature
 import com.afinador.guitarra.audio.TunerUiState
 import com.afinador.guitarra.audio.TuningDirection
 import com.afinador.guitarra.ui.theme.BgDark
@@ -52,15 +61,107 @@ import com.afinador.guitarra.ui.theme.TightenAmber
 import com.afinador.guitarra.ui.theme.TuneGreen
 import kotlin.math.roundToInt
 
+enum class AppMode(val label: String) {
+    TUNER("Afinador"),
+    METRONOME("Metrónomo")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TunerScreen(
-    state: TunerUiState,
+fun MainAppScreen(
+    activeMode: AppMode,
+    onModeChange: (AppMode) -> Unit,
+    tunerState: TunerUiState,
+    metronomeState: MetronomeUiState,
     hasPermission: Boolean,
-    onRequestPermission: () -> Unit
+    onRequestPermission: () -> Unit,
+    onSelectInstrument: (Instrument) -> Unit,
+    onBpmChange: (Int) -> Unit,
+    onTimeSignatureChange: (TimeSignature) -> Unit,
+    onTapTempo: () -> Unit,
+    onToggleMetronome: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Selector superior minimalista: Afinador | Metrónomo
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(SurfaceDark)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AppMode.entries.forEach { mode ->
+                    val selected = mode == activeMode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable { onModeChange(mode) }
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) TextPrimary else TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            when (activeMode) {
+                AppMode.TUNER -> {
+                    if (!hasPermission) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            PermissionPrompt(
+                                onRequestPermission = onRequestPermission,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    } else {
+                        TunerContent(
+                            state = tunerState,
+                            onSelectInstrument = onSelectInstrument
+                        )
+                    }
+                }
+
+                AppMode.METRONOME -> {
+                    MetronomeContent(
+                        state = metronomeState,
+                        onBpmChange = onBpmChange,
+                        onTimeSignatureChange = onTimeSignatureChange,
+                        onTapTempo = onTapTempo,
+                        onTogglePlay = onToggleMetronome
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TunerContent(
+    state: TunerUiState,
+    onSelectInstrument: (Instrument) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    var showInstrumentSheet by remember { mutableStateOf(false) }
 
-    // Vibración sutil al entrar en afinación exacta
     LaunchedEffect(state.direction) {
         if (state.direction == TuningDirection.IN_TUNE) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -88,132 +189,122 @@ fun TunerScreen(
         label = "needleCents"
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgDark)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        if (!hasPermission) {
-            PermissionPrompt(
-                onRequestPermission = onRequestPermission,
-                modifier = Modifier.align(Alignment.Center)
+        // 1. Selector de instrumento + referencia
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(SurfaceDark)
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+                    .clickable { showInstrumentSheet = true }
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "${state.selectedInstrument.displayName}  ▾",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "La4 = 440 Hz",
+                color = TextMuted.copy(alpha = 0.7f),
+                fontSize = 11.sp
             )
-            return@Box
         }
 
+        // 2. Bloque central: Nota en español + Aguja + Acción
         Column(
-            modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // 1. Cabecera minimalista
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "AFINADOR",
-                    color = TextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 3.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "La4 = 440 Hz · Estándar",
-                    color = TextMuted.copy(alpha = 0.65f),
-                    fontSize = 12.sp
-                )
-            }
-
-            // 2. Bloque central: Nota en español + Indicador + Acción (Ajustar / Desajustar)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.Center
             ) {
-                // Nota principal
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = state.noteName,
-                        color = if (state.direction == TuningDirection.IDLE) TextMuted else TextPrimary,
-                        fontSize = 96.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 96.sp
-                    )
-                    if (state.octave != null) {
-                        Text(
-                            text = state.octave.toString(),
-                            color = accentColor,
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 4.dp, bottom = 14.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Frecuencia y cents
-                val infoText = if (state.frequencyHz != null) {
-                    val sign = if (state.cents > 0.5f) "+" else ""
-                    String.format("%.1f Hz · %s%d cents", state.frequencyHz, sign, state.cents.roundToInt())
-                } else {
-                    "Toca una cuerda..."
-                }
                 Text(
-                    text = infoText,
-                    color = TextMuted,
-                    fontSize = 14.sp
+                    text = state.noteName,
+                    color = if (state.direction == TuningDirection.IDLE) TextMuted else TextPrimary,
+                    fontSize = 96.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 96.sp
                 )
-
-                Spacer(modifier = Modifier.height(36.dp))
-
-                // Barra de afinación precisa
-                TuningGauge(
-                    cents = animatedCents,
-                    isActive = state.direction != TuningDirection.IDLE,
-                    accentColor = accentColor,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                )
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // Etiqueta clara de acción: Ajustar / Desajustar / Afinada
-                val actionText = when (state.direction) {
-                    TuningDirection.TIGHTEN -> "AJUSTAR CUERDA  ↑"
-                    TuningDirection.LOOSEN -> "DESAJUSTAR CUERDA  ↓"
-                    TuningDirection.IN_TUNE -> "AFINADA  ✓"
-                    TuningDirection.IDLE -> "ESCUCHANDO"
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(accentColor.copy(alpha = 0.14f))
-                        .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(50))
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
-                ) {
+                if (state.octave != null) {
                     Text(
-                        text = actionText,
+                        text = state.octave.toString(),
                         color = accentColor,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 14.dp)
                     )
                 }
             }
 
-            // 3. Indicador inferior de las 6 cuerdas (6ª Mi -> 1ª Mi)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val infoText = if (state.frequencyHz != null) {
+                val sign = if (state.cents > 0.5f) "+" else ""
+                String.format("%.1f Hz · %s%d cents", state.frequencyHz, sign, state.cents.roundToInt())
+            } else {
+                "Toca una cuerda..."
+            }
+            Text(
+                text = infoText,
+                color = TextMuted,
+                fontSize = 14.sp
+            )
+
+            Spacer(modifier = Modifier.height(36.dp))
+
+            TuningGauge(
+                cents = animatedCents,
+                isActive = state.direction != TuningDirection.IDLE,
+                accentColor = accentColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            val actionText = when (state.direction) {
+                TuningDirection.TIGHTEN -> "AJUSTAR CUERDA  ↑"
+                TuningDirection.LOOSEN -> "DESAJUSTAR CUERDA  ↓"
+                TuningDirection.IN_TUNE -> "AFINADA  ✓"
+                TuningDirection.IDLE -> "ESCUCHANDO"
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accentColor.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = actionText,
+                    color = accentColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+            }
+        }
+
+        // 3. Cuerdas del instrumento seleccionado
+        if (state.selectedInstrument.strings.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                NoteMapper.STANDARD_GUITAR_STRINGS.forEach { guitarString ->
-                    val isMatched = state.matchedStringNumber == guitarString.number
+                state.selectedInstrument.strings.forEach { instrString ->
+                    val isMatched = state.matchedStringNumber == instrString.number
                     val pillColor = if (isMatched) accentColor else SurfaceDark
                     val labelColor = if (isMatched) BgDark else TextMuted
 
@@ -231,16 +322,96 @@ fun TunerScreen(
                             )
                     ) {
                         Text(
-                            text = guitarString.spanishName,
+                            text = instrString.spanishName,
                             color = labelColor,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${guitarString.number}ª",
+                            text = "${instrString.number}ª",
                             color = labelColor.copy(alpha = 0.75f),
                             fontSize = 10.sp
                         )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = "Modo cromático · Detecta cualquier nota",
+                color = TextMuted.copy(alpha = 0.7f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+        }
+    }
+
+    if (showInstrumentSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showInstrumentSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceDark,
+            contentColor = TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "Elegir instrumento",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
+                Instrument.entries.forEach { instrument ->
+                    val isSelected = instrument == state.selectedInstrument
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) TuneGreen.copy(alpha = 0.14f)
+                                else Color.White.copy(alpha = 0.03f)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) TuneGreen.copy(alpha = 0.5f) else Color.Transparent,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                onSelectInstrument(instrument)
+                                showInstrumentSheet = false
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = instrument.displayName,
+                                color = if (isSelected) TuneGreen else TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = instrument.subtitle,
+                                color = TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (isSelected) {
+                            Text(
+                                text = "✓",
+                                color = TuneGreen,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -261,7 +432,6 @@ private fun TuningGauge(
         val centerX = width / 2f
         val centerY = height / 2f
 
-        // Riel horizontal de fondo
         drawRoundRect(
             color = SurfaceDark,
             topLeft = Offset(0f, centerY - 6.dp.toPx()),
@@ -269,7 +439,6 @@ private fun TuningGauge(
             cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
         )
 
-        // Zona central objetivo (±3 cents respecto al rango ±50 cents)
         val targetHalfWidth = (3f / 50f) * (width / 2f)
         drawRoundRect(
             color = TuneGreen.copy(alpha = 0.25f),
@@ -278,7 +447,6 @@ private fun TuningGauge(
             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
         )
 
-        // Marca fija central
         drawLine(
             color = Color.White.copy(alpha = 0.45f),
             start = Offset(centerX, centerY - 18.dp.toPx()),
@@ -286,7 +454,6 @@ private fun TuningGauge(
             strokeWidth = 2.dp.toPx()
         )
 
-        // Aguja móvil
         val normalized = (cents / 50f).coerceIn(-1f, 1f)
         val indicatorX = centerX + normalized * (width / 2f - 12.dp.toPx())
         val radius = if (isActive) 12.dp.toPx() else 8.dp.toPx()
@@ -322,7 +489,7 @@ private fun PermissionPrompt(
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "El afinador analiza el sonido de tu guitarra en tiempo real sin grabar ni guardar audio.",
+            text = "El afinador analiza el sonido de tu instrumento en tiempo real sin grabar ni guardar audio.",
             color = TextMuted,
             fontSize = 14.sp,
             textAlign = TextAlign.Center

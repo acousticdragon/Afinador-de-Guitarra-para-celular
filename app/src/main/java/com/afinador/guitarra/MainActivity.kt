@@ -21,12 +21,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.afinador.guitarra.audio.AudioTunerEngine
-import com.afinador.guitarra.ui.TunerScreen
+import com.afinador.guitarra.audio.MetronomeEngine
+import com.afinador.guitarra.ui.AppMode
+import com.afinador.guitarra.ui.MainAppScreen
 import com.afinador.guitarra.ui.theme.AfinadorTheme
 
 class MainActivity : ComponentActivity() {
 
     private val tunerEngine by lazy { AudioTunerEngine(lifecycleScope) }
+    private val metronomeEngine by lazy { MetronomeEngine(lifecycleScope) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             AfinadorTheme {
+                var activeMode by remember { mutableStateOf(AppMode.TUNER) }
                 var hasPermission by remember {
                     mutableStateOf(
                         ContextCompat.checkSelfPermission(
@@ -47,7 +51,9 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     hasPermission = granted
-                    if (granted) tunerEngine.start()
+                    if (granted && activeMode == AppMode.TUNER) {
+                        tunerEngine.start()
+                    }
                 }
 
                 LaunchedEffect(Unit) {
@@ -56,12 +62,28 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(activeMode, hasPermission) {
+                    if (activeMode == AppMode.TUNER) {
+                        metronomeEngine.stop()
+                        if (hasPermission) tunerEngine.start()
+                    } else {
+                        tunerEngine.stop()
+                    }
+                }
+
                 val lifecycleOwner = LocalLifecycleOwner.current
-                DisposableEffect(lifecycleOwner, hasPermission) {
+                DisposableEffect(lifecycleOwner, hasPermission, activeMode) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
-                            Lifecycle.Event.ON_RESUME -> if (hasPermission) tunerEngine.start()
-                            Lifecycle.Event.ON_PAUSE -> tunerEngine.stop()
+                            Lifecycle.Event.ON_RESUME -> {
+                                if (hasPermission && activeMode == AppMode.TUNER) {
+                                    tunerEngine.start()
+                                }
+                            }
+                            Lifecycle.Event.ON_PAUSE -> {
+                                tunerEngine.stop()
+                                metronomeEngine.stop()
+                            }
                             else -> Unit
                         }
                     }
@@ -69,16 +91,29 @@ class MainActivity : ComponentActivity() {
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
                         tunerEngine.stop()
+                        metronomeEngine.stop()
                     }
                 }
 
-                val state by tunerEngine.uiState.collectAsStateWithLifecycle()
-                TunerScreen(
-                    state = state,
+                val tunerState by tunerEngine.uiState.collectAsStateWithLifecycle()
+                val metronomeState by metronomeEngine.uiState.collectAsStateWithLifecycle()
+
+                MainAppScreen(
+                    activeMode = activeMode,
+                    onModeChange = { activeMode = it },
+                    tunerState = tunerState,
+                    metronomeState = metronomeState,
                     hasPermission = hasPermission,
                     onRequestPermission = {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
+                    },
+                    onSelectInstrument = { instrument ->
+                        tunerEngine.selectInstrument(instrument)
+                    },
+                    onBpmChange = { metronomeEngine.setBpm(it) },
+                    onTimeSignatureChange = { metronomeEngine.setTimeSignature(it) },
+                    onTapTempo = { metronomeEngine.tapTempo() },
+                    onToggleMetronome = { metronomeEngine.toggle() }
                 )
             }
         }
