@@ -1,11 +1,12 @@
 {
   "name": "afinador-de-guitarra",
   "version": "1.0.0",
+  "author": "acousticdragon",
   "description": "Afinador cromático de guitarra con metrónomo para Web, Android y Windows",
   "main": "electron-main.js",
   "scripts": {
     "start": "electron .",
-    "build:win": "electron-builder --win nsis --x64",
+    "build:win": "electron-builder --win nsis --x64 --publish never",
     "cap:sync": "npx cap sync android",
     "cap:add": "npx cap add android"
   },
