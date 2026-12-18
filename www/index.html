@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Afinador de Guitarra</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .app {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    header h1 {
+      font-size: 1.25rem;
+      margin: 0;
+      letter-spacing: 0.5px;
+    }
+    .tabs {
+      display: flex;
+      background: var(--card);
+      border-radius: 12px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .tab {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 10px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--accent);
+      color: #0f172a;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 20px;
+      padding: 24px 20px;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    }
+    .hidden { display: none; }
+    .note-display {
+      font-size: 5rem;
+      font-weight: 800;
+      line-height: 1;
+      margin: 8px 0;
+      color: var(--muted);
+      transition: color 0.12s;
+    }
+    .note-display.tuned { color: var(--ok); }
+    .note-display.close { color: var(--warn); }
+    .note-display.off { color: var(--bad); }
+    .freq {
+      font-size: 1.1rem;
+      color: var(--muted);
+      margin-bottom: 20px;
+    }
+    .meter-wrap {
+      position: relative;
+      height: 16px;
+      background: #0b1120;
+      border-radius: 999px;
+      margin: 16px 0 8px;
+      overflow: hidden;
+    }
+    .meter-center {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      background: var(--ok);
+      transform: translateX(-50%);
+      z-index: 2;
+    }
+    .meter-needle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      left: 50%;
+      transform: translateX(-50%);
+      transition: left 0.08s ease-out, background 0.12s;
+    }
+    .cents-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .strings {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 6px;
+      margin-top: 20px;
+    }
+    .string-btn {
+      background: #0f172a;
+      border: 1px solid #334155;
+      color: var(--text);
+      padding: 10px 4px;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .string-btn.active {
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+    .btn-primary {
+      width: 100%;
+      margin-top: 20px;
+      padding: 14px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: #0f172a;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary.stop {
+      background: var(--bad);
+      color: #fff;
+    }
+    .bpm-display {
+      font-size: 4rem;
+      font-weight: 800;
+      margin: 12px 0;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      margin: 16px 0;
+    }
+    .beat-dots {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin: 16px 0;
+    }
+    .dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #334155;
+      transition: transform 0.08s, background 0.08s;
+    }
+    .dot.active {
+      background: var(--accent);
+      transform: scale(1.25);
+    }
+    .dot.accent.active {
+      background: var(--ok);
+    }
+    .status {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Afinador de Guitarra</h1>
+      <span id="platform-badge" style="font-size:0.75rem;color:#94a3b8;">Web / Android / Win</span>
+    </header>
+
+    <div class="tabs">
+      <button class="tab active" id="tab-tuner">Afinador</button>
+      <button class="tab" id="tab-metro">Metrónomo</button>
+    </div>
+
+    <!-- AFINADOR -->
+    <section class="card" id="panel-tuner">
+      <div class="note-display" id="note">--</div>
+      <div class="freq" id="freq">0.0 Hz</div>
+
+      <div class="meter-wrap">
+        <div class="meter-center"></div>
+        <div class="meter-needle" id="needle"></div>
+      </div>
+      <div class="cents-label">
+        <span>-50 ¢</span>
+        <span id="cents-text">0 ¢</span>
+        <span>+50 ¢</span>
+      </div>
+
+      <div class="strings" id="strings">
+        <button class="string-btn" data-note="E2">E2</button>
+        <button class="string-btn" data-note="A2">A2</button>
+        <button class="string-btn" data-note="D3">D3</button>
+        <button class="string-btn" data-note="G3">G3</button>
+        <button class="string-btn" data-note="B3">B3</button>
+        <button class="string-btn" data-note="E4">E4</button>
+      </div>
+
+      <button class="btn-primary" id="btn-tuner">Iniciar micrófono</button>
+      <div class="status" id="tuner-status">Tocá "Iniciar micrófono" para afinar.</div>
+    </section>
+
+    <!-- METRÓNOMO -->
+    <section class="card hidden" id="panel-metro">
+      <div class="bpm-display"><span id="bpm-val">100</span> <small style="font-size:1.2rem;color:#94a3b8;">BPM</small></div>
+      <input type="range" id="bpm-slider" min="40" max="220" value="100" />
+      <div class="beat-dots" id="beat-dots">
+        <div class="dot accent"></div>
+        <div class="dot"></div>
+        <div class="dot"></div>
+        <div class="dot"></div>
+      </div>
+      <button class="btn-primary" id="btn-metro">Iniciar metrónomo</button>
+    </section>
+  </div>
+
+  <script>
+    const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+    // Tabs
+    const tabTuner = document.getElementById('tab-tuner');
+    const tabMetro = document.getElementById('tab-metro');
+    const panelTuner = document.getElementById('panel-tuner');
+    const panelMetro = document.getElementById('panel-metro');
+
+    tabTuner.onclick = () => {
+      tabTuner.classList.add('active');
+      tabMetro.classList.remove('active');
+      panelTuner.classList.remove('hidden');
+      panelMetro.classList.add('hidden');
+    };
+    tabMetro.onclick = () => {
+      tabMetro.classList.add('active');
+      tabTuner.classList.remove('active');
+      panelMetro.classList.remove('hidden');
+      panelTuner.classList.add('hidden');
+    };
+
+    // Algoritmo YIN simplificado (JS puro, equivalente a YinPitchDetector.kt)
+    function yinPitch(buffer, sampleRate) {
+      const half = Math.floor(buffer.length / 2);
+      const yinBuffer = new Float32Array(half);
+      const threshold = 0.15;
+
+      // Diferencia
+      for (let tau = 0; tau < half; tau++) {
+        let sum = 0;
+        for (let i = 0; i < half; i++) {
+          const delta = buffer[i] - buffer[i + tau];
+          sum += delta * delta;
+        }
+        yinBuffer[tau] = sum;
+      }
+
+      // Normalización acumulativa media
+      yinBuffer[0] = 1;
+      let runningSum = 0;
+      for (let tau = 1; tau < half; tau++) {
+        runningSum += yinBuffer[tau];
+        yinBuffer[tau] *= tau / (runningSum || 1);
+      }
+
+      // Búsqueda del mínimo
+      let tauEstimate = -1;
+      for (let tau = 2; tau < half; tau++) {
+        if (yinBuffer[tau] < threshold) {
+          while (tau + 1 < half && yinBuffer[tau + 1] < yinBuffer[tau]) {
+            tau++;
+          }
+          tauEstimate = tau;
+          break;
+        }
+      }
+      if (tauEstimate === -1) return -1;
+
+      // Interpolación parabólica
+      let betterTau = tauEstimate;
+      if (tauEstimate > 0 && tauEstimate < half - 1) {
+        const s0 = yinBuffer[tauEstimate - 1];
+        const s1 = yinBuffer[tauEstimate];
+        const s2 = yinBuffer[tauEstimate + 1];
+        const denom = 2 * (2 * s1 - s2 - s0);
+        if (denom !== 0) {
+          betterTau = tauEstimate + (s2 - s0) / denom;
+        }
+      }
+      const freq = sampleRate / betterTau;
+      return (freq >= 60 && freq <= 1200) ? freq : -1;
+    }
+
+    function freqToNote(freq) {
+      const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+      const exactMidi = 69 + 12 * Math.log2(freq / 440);
+      const cents = Math.round((exactMidi - midi) * 100);
+      const name = NOTE_NAMES[((midi % 12) + 12) % 12];
+      const octave = Math.floor(midi / 12) - 1;
+      return { name, octave, full: `${name}${octave}`, cents };
+    }
+
+    let audioCtx = null;
+    let analyser = null;
+    let stream = null;
+    let rafId = null;
+    let tunerRunning = false;
+
+    const noteEl = document.getElementById('note');
+    const freqEl = document.getElementById('freq');
+    const needleEl = document.getElementById('needle');
+    const centsEl = document.getElementById('cents-text');
+    const statusEl = document.getElementById('tuner-status');
+    const btnTuner = document.getElementById('btn-tuner');
+    const stringBtns = document.querySelectorAll('.string-btn');
+
+    function updateTuner() {
+      if (!tunerRunning) return;
+      const buf = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(buf);
+
+      // Calcular RMS para ignorar silencio
+      let rms = 0;
+      for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+      rms = Math.sqrt(rms / buf.length);
+
+      if (rms > 0.015) {
+        const pitch = yinPitch(buf, audioCtx.sampleRate);
+        if (pitch > 0) {
+          const info = freqToNote(pitch);
+          noteEl.textContent = info.full;
+          freqEl.textContent = `${pitch.toFixed(1)} Hz`;
+          centsEl.textContent = `${info.cents > 0 ? '+' : ''}${info.cents} ¢`;
+
+          const clamped = Math.max(-50, Math.min(50, info.cents));
+          needleEl.style.left = `${50 + clamped}%`;
+
+          noteEl.classList.remove('tuned', 'close', 'off');
+          if (Math.abs(info.cents) <= 5) {
+            noteEl.classList.add('tuned');
+            needleEl.style.background = '#22c55e';
+          } else if (Math.abs(info.cents) <= 15) {
+            noteEl.classList.add('close');
+            needleEl.style.background = '#f59e0b';
+          } else {
+            noteEl.classList.add('off');
+            needleEl.style.background = '#ef4444';
+          }
+
+          stringBtns.forEach(b => {
+            b.classList.toggle('active', b.dataset.note === info.full);
+          });
+        }
+      }
+      rafId = requestAnimationFrame(updateTuner);
+    }
+
+    btnTuner.onclick = async () => {
+      if (!tunerRunning) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          const source = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 4096;
+          source.connect(analyser);
+
+          tunerRunning = true;
+          btnTuner.textContent = 'Detener micrófono';
+          btnTuner.classList.add('stop');
+          statusEl.textContent = 'Escuchando...';
+          updateTuner();
+        } catch (err) {
+          statusEl.textContent = 'No se pudo acceder al micrófono: ' + err.message;
+        }
+      } else {
+        tunerRunning = false;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        if (audioCtx) audioCtx.close();
+        btnTuner.textContent = 'Iniciar micrófono';
+        btnTuner.classList.remove('stop');
+        statusEl.textContent = 'Micrófono detenido.';
+      }
+    };
+
+    // Metrónomo con Web Audio API
+    let metroRunning = false;
+    let metroTimer = null;
+    let metroCtx = null;
+    let beatIndex = 0;
+
+    const bpmSlider = document.getElementById('bpm-slider');
+    const bpmVal = document.getElementById('bpm-val');
+    const btnMetro = document.getElementById('btn-metro');
+    const dots = document.querySelectorAll('#beat-dots .dot');
+
+    bpmSlider.oninput = () => {
+      bpmVal.textContent = bpmSlider.value;
+      if (metroRunning) {
+        clearInterval(metroTimer);
+        startMetroInterval();
+      }
+    };
+
+    function playClick(accent) {
+      if (!metroCtx) metroCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = metroCtx.createOscillator();
+      const gain = metroCtx.createGain();
+      osc.frequency.value = accent ? 1100 : 750;
+      gain.gain.setValueAtTime(accent ? 0.35 : 0.2, metroCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, metroCtx.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(metroCtx.destination);
+      osc.start();
+      osc.stop(metroCtx.currentTime + 0.06);
+    }
+
+    function startMetroInterval() {
+      const ms = (60 / Number(bpmSlider.value)) * 1000;
+      metroTimer = setInterval(() => {
+        dots.forEach((d, i) => d.classList.toggle('active', i === beatIndex));
+        playClick(beatIndex === 0);
+        beatIndex = (beatIndex + 1) % 4;
+      }, ms);
+    }
+
+    btnMetro.onclick = () => {
+      if (!metroRunning) {
+        metroRunning = true;
+        beatIndex = 0;
+        btnMetro.textContent = 'Detener metrónomo';
+        btnMetro.classList.add('stop');
+        startMetroInterval();
+      } else {
+        metroRunning = false;
+        clearInterval(metroTimer);
+        dots.forEach(d => d.classList.remove('active'));
+        btnMetro.textContent = 'Iniciar metrónomo';
+        btnMetro.classList.remove('stop');
+      }
+    };
+  </script>
+</body>
+</html>

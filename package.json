@@ -1,0 +1,47 @@
+{
+  "name": "afinador-de-guitarra",
+  "version": "1.0.0",
+  "description": "Afinador cromático de guitarra con metrónomo para Web, Android y Windows",
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis --x64",
+    "cap:sync": "npx cap sync android",
+    "cap:add": "npx cap add android"
+  },
+  "build": {
+    "appId": "com.afinador.guitarra",
+    "productName": "Afinador de Guitarra",
+    "directories": {
+      "output": "dist-win"
+    },
+    "files": [
+      "www/**/*",
+      "electron-main.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.0.0",
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  }
+}
