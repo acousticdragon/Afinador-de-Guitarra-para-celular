@@ -1,0 +1,48 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Verify Windows/Desktop module
+        id: check_desktop
+        shell: pwsh
+        run: |
+          if (Test-Path "desktop/build.gradle.kts") {
+            Write-Output "has_desktop=true" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Output "has_desktop=false" >> $env:GITHUB_OUTPUT
+            Write-Warning "Este repositorio actualmente es solo Android (Kotlin + Jetpack Compose). No se encontro un modulo 'desktop/' para generar un .exe/.msi en Windows."
+            Write-Host "Para compilar un instalador nativo de Windows, primero hay que agregar un modulo Compose Multiplatform Desktop (desktop/) que reutilice YinPitchDetector.kt y NoteMapper.kt."
+          }
+
+      - name: Build Windows Installer (MSI / EXE)
+        if: steps.check_desktop.outputs.has_desktop == 'true'
+        shell: pwsh
+        run: |
+          .\gradlew.bat :desktop:packageExe
+
+      - name: Upload Windows Artifact
+        if: steps.check_desktop.outputs.has_desktop == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Afinador-Windows-Instalador
+          path: |
+            desktop/build/compose/binaries/main/exe/*.exe
+            desktop/build/compose/binaries/main/msi/*.msi
